@@ -494,13 +494,16 @@ export async function getSessionUser() {
 export async function getCampaign(slug: string): Promise<Campaign | null> {
   const db = createClient();
 
-  const { data: c } = await db
+  // If the campaigns tables are missing (e.g. the migration has not been run
+  // in this environment), fall back to "no campaign" -> 404, rather than
+  // throwing and turning the whole route into a 500.
+  const { data: c, error } = await db
     .from("campaigns")
     .select("id, slug, heading, subheading, deadline, expired_message")
     .eq("slug", slug)
     .eq("is_active", true)
     .maybeSingle();
-  if (!c) return null;
+  if (error || !c) return null;
 
   const { data: links } = await db
     .from("campaign_books")

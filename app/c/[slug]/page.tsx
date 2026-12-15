@@ -4,7 +4,9 @@ import { getCampaign } from "@/lib/queries";
 import CampaignClient from "@/components/CampaignClient";
 
 // QR campaign landing page — /c/<slug>. See QR_CAMPAIGN_FEATURE.md.
-export const revalidate = 60; // copy can be cached; the countdown is client-side
+// Render per request: the page reads Supabase and shows a live countdown, so
+// there is nothing useful to prerender at build time.
+export const dynamic = "force-dynamic";
 
 export async function generateMetadata(
   { params }: { params: { slug: string } }
