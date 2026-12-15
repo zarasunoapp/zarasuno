@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { convertedPrice } from "@/lib/pricing";
 import type {
   Author, Book, Category, Subcategory, Chapter, CoinPackage, PaymentConfig,
+  Campaign, CampaignBook,
 } from "@/lib/types";
 
 // Server-side data access for ZaraSuno. Reads run with the anon key under RLS.
@@ -482,4 +483,71 @@ export async function getSessionUser() {
   const db = createClient();
   const { data } = await db.auth.getUser();
   return data.user;
+}
+
+// ---------------------------------------------------------------------------
+// QR CAMPAIGNS — /c/[slug] landing pages (see QR_CAMPAIGN_FEATURE.md)
+// ---------------------------------------------------------------------------
+// Public read: `campaigns` has RLS `using (is_active)` and `campaign_books`
+// `using (true)`, so a signed-OUT visitor can load this. Each book carries its
+// first is_preview chapter id, so the Sample button reuses /api/audio.
+export async function getCampaign(slug: string): Promise<Campaign | null> {
+  const db = createClient();
+
+  const { data: c } = await db
+    .from("campaigns")
+    .select("id, slug, heading, subheading, deadline, expired_message")
+    .eq("slug", slug)
+    .eq("is_active", true)
+    .maybeSingle();
+  if (!c) return null;
+
+  const { data: links } = await db
+    .from("campaign_books")
+    .select("book_id, sort_order")
+    .eq("campaign_id", c.id)
+    .order("sort_order")
+    .limit(3);
+
+  const ids = (links ?? []).map((l: any) => l.book_id);
+  let books: CampaignBook[] = [];
+
+  if (ids.length) {
+    const [{ data: rows }, { data: previews }] = await Promise.all([
+      db.from("books").select(BOOK_SELECT).in("id", ids).eq("is_published", true),
+      db.from("chapters")
+        .select("id, book_id, chapter_number")
+        .in("book_id", ids)
+        .eq("is_preview", true)
+        .order("chapter_number"),
+    ]);
+
+    // first preview chapter per book
+    const previewByBook = new Map<string, string>();
+    for (const ch of previews ?? []) {
+      if (!previewByBook.has(ch.book_id)) previewByBook.set(ch.book_id, ch.id);
+    }
+
+    const order = new Map<string, number>(
+      ids.map((id: string, i: number) => [id, i] as [string, number])
+    );
+    books = (rows ?? [])
+      .map((row: any): CampaignBook => ({
+        ...mapBook(row),
+        preview_chapter_id: previewByBook.get(row.id) ?? null,
+      }))
+      .sort((a: CampaignBook, b: CampaignBook) =>
+        (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0)
+      );
+  }
+
+  return {
+    id: c.id,
+    slug: c.slug,
+    heading: c.heading,
+    subheading: c.subheading,
+    deadline: c.deadline,
+    expired_message: c.expired_message ?? "This offer has ended.",
+    books,
+  };
 }

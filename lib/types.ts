@@ -129,3 +129,18 @@ export interface AppNotification {
   is_read: boolean;
   created_at: string;
 }
+
+// QR campaign landing page (/c/[slug]) — see QR_CAMPAIGN_FEATURE.md
+export interface CampaignBook extends Book {
+  preview_chapter_id: string | null; // first is_preview chapter, for the Sample button
+}
+
+export interface Campaign {
+  id: string;
+  slug: string;
+  heading: string;
+  subheading: string | null;
+  deadline: string | null;
+  expired_message: string;
+  books: CampaignBook[];
+}
