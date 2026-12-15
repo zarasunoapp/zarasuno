@@ -22,6 +22,9 @@ export default function CampaignClient({ campaign }: { campaign: Campaign }) {
 
   const [playing, setPlaying] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Books unlocked in this page view. Drives the "Listen" state immediately,
+  // so the UI does not depend on the store refresh landing first.
+  const [justUnlocked, setJustUnlocked] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -91,31 +94,56 @@ export default function CampaignClient({ campaign }: { campaign: Campaign }) {
 
   // ---- unlock --------------------------------------------------------------
   const unlock = useCallback(async () => {
-    // signed out → signup, then come back here (existing ?next= convention)
-    if (!signedIn) {
+    // Wait for the session to load before deciding. Without this, a signed-in
+    // visitor who taps Unlock while the store is still loading is bounced to
+    // /signup — which looks like the button is stuck loading forever.
+    if (!ready) return;
+
+    // Ask the server directly rather than trusting local state: right after the
+    // signup -> login hop the cookie is set but the store may not have caught up.
+    setBusy(true);
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) {
+      setBusy(false);
       window.location.href = `/signup?next=${encodeURIComponent(`/c/${campaign.slug}`)}`;
       return;
     }
-    setBusy(true);
-    const { data, error } = await supabase.rpc("unlock_campaign", { p_slug: campaign.slug });
-    setBusy(false);
 
-    const res = data as { success?: boolean; error?: string; unlocked?: number } | null;
-    if (error || !res?.success) {
+    try {
+      const { data, error } = await supabase.rpc("unlock_campaign", { p_slug: campaign.slug });
+
+      const res = data as { success?: boolean; error?: string; unlocked?: number } | null;
+      if (error || !res?.success) {
+        setToast(
+          res?.error === "campaign_expired" ? "This offer has ended."
+          : res?.error === "campaign_not_found" ? "This offer is no longer available."
+          : res?.error === "not_authenticated" ? "Please sign in again to unlock."
+          : "Couldn't unlock. Please try again."
+        );
+        return;
+      }
+
+      // Flip the cards to "Listen" straight away, so the UI never depends on
+      // refresh() succeeding.
+      setJustUnlocked(campaign.books.map((b) => b.id));
       setToast(
-        res?.error === "campaign_expired" ? "This offer has ended."
-        : res?.error === "campaign_not_found" ? "This offer is no longer available."
-        : "Couldn't unlock. Please try again."
+        res.unlocked && res.unlocked > 0
+          ? `Unlocked! ${res.unlocked} ${res.unlocked === 1 ? "book is" : "books are"} now in your library.`
+          : "These books are already in your library."
       );
-      return;
+
+      // Then sync the global store. If this throws, the cards are already correct.
+      try {
+        await refresh();
+      } catch {
+        /* ignore — justUnlocked already drives the UI */
+      }
+    } catch {
+      setToast("Couldn't unlock. Please try again.");
+    } finally {
+      setBusy(false);
     }
-    await refresh(); // reloads store.unlocked → every card flips to "Listen"
-    setToast(
-      res.unlocked && res.unlocked > 0
-        ? `Unlocked! ${res.unlocked} ${res.unlocked === 1 ? "book is" : "books are"} now in your library.`
-        : "These books are already in your library."
-    );
-  }, [signedIn, supabase, campaign.slug, refresh]);
+  }, [ready, supabase, campaign.slug, campaign.books, refresh]);
 
   // ---- countdown display ---------------------------------------------------
   const cd = (() => {
@@ -180,7 +208,7 @@ export default function CampaignClient({ campaign }: { campaign: Campaign }) {
             <CampaignBookCard
               key={book.id}
               book={book}
-              unlocked={ready && signedIn && isBookUnlocked(book.id, book.is_free)}
+              unlocked={justUnlocked.includes(book.id) || (ready && signedIn && isBookUnlocked(book.id, book.is_free))}
               playing={playing === book.id}
               busy={busy}
               expired={expired}

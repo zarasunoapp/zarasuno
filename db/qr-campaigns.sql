@@ -174,9 +174,18 @@ begin
     insert into public.book_unlocks (user_id, book_id, unlock_method, coins_spent)
     select v_user_id, book_id, 'campaign', 0 from picked
     on conflict (user_id, book_id) do nothing
+    returning book_id
+  ), hist as (
+    -- purchase/wallet history row per newly granted book, so the unlock shows
+    -- up in Profile > Wallet and on the Coins page like a coin unlock does.
+    -- coin_change = 0 and amount = null because the campaign costs nothing.
+    insert into public.transactions
+      (user_id, type, coin_change, amount, book_id, payment_provider, payment_status)
+    select v_user_id, 'spend', 0, null, ins.book_id, 'none', 'completed'
+      from ins
     returning 1
   )
-  select count(*) into v_count from ins;
+  select count(*) into v_count from hist;
 
   insert into public.campaign_unlocks (campaign_id, user_id, book_count)
   values (v_campaign.id, v_user_id, v_count)
