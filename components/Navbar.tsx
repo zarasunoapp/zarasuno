@@ -27,6 +27,9 @@ const BOTTOM_TABS = [
 export default function Navbar() {
   const pathname = usePathname();
   const { signedIn, coins } = useStore();
+  // QR campaign landing pages (/c/<slug>) stay focused on the offer: no
+  // notification bell competing with the Unlock button.
+  const isCampaign = pathname?.startsWith("/c/") ?? false;
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
 
@@ -86,7 +89,7 @@ export default function Navbar() {
             <SearchBar />
             {signedIn ? (
               <>
-                <NotificationBell light />
+                {!isCampaign && <NotificationBell light />}
                 <Link href="/coins" className="flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1.5 text-sm font-bold text-gold-300 ring-1 ring-white/15 transition hover:bg-white/20 sm:gap-1.5 sm:px-3">
                   <Coins className="h-4 w-4" />
                   {coins}
