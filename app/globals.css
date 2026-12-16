@@ -221,3 +221,28 @@ input[type="range"].player-range::-moz-range-thumb {
   border-radius: 50%;
   background: #e0b84c;
 }
+
+/* Announcement bar — seamless scrolling marquee.
+   The track holds the content twice; moving it -50% lands exactly on the
+   duplicate, so the loop has no visible seam. */
+.marquee-track {
+  animation-name: marquee-scroll;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+@keyframes marquee-scroll {
+  from { transform: translateX(0); }
+  to   { transform: translateX(-50%); }
+}
+/* Pause on hover so a reader can finish the sentence (and click the link). */
+.marquee-track:hover {
+  animation-play-state: paused;
+}
+/* Respect users who ask for less motion: show the text, hold it still. */
+@media (prefers-reduced-motion: reduce) {
+  .marquee-track {
+    animation: none;
+    transform: none;
+  }
+}

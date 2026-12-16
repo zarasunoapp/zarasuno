@@ -4,7 +4,8 @@ import "./globals.css";
 import { StoreProvider } from "@/lib/store";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
-import { getSessionUser } from "@/lib/queries";
+import { getSessionUser, getAnnouncement } from "@/lib/queries";
+import AnnouncementBar from "@/components/AnnouncementBar";
 
 const jakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
@@ -31,12 +32,14 @@ export const metadata: Metadata = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const user = await getSessionUser();
+  const [user, announcement] = await Promise.all([getSessionUser(), getAnnouncement()]);
 
   return (
     <html lang="en" className={`${jakarta.variable} ${fraunces.variable}`}>
       <body className="min-h-screen bg-white font-sans antialiased">
         <StoreProvider initialSignedIn={!!user}>
+          {/* Scrolls away with the page; the header below stays sticky. */}
+          <AnnouncementBar announcement={announcement} />
           <Navbar />
           <main className="min-h-[70vh]">{children}</main>
           <Footer />

@@ -144,3 +144,14 @@ export interface Campaign {
   expired_message: string;
   books: CampaignBook[];
 }
+
+// Scrolling announcement bar above the header — see db/announcement-bar.sql
+export interface Announcement {
+  id: string;
+  message: string;
+  link_url: string | null;
+  link_label: string | null;
+  bg_color: string;        // 'brand' | 'gold' | 'dark'
+  speed_seconds: number;
+  is_dismissible: boolean;
+}

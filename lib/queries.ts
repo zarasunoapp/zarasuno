@@ -2,7 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { convertedPrice } from "@/lib/pricing";
 import type {
   Author, Book, Category, Subcategory, Chapter, CoinPackage, PaymentConfig,
-  Campaign, CampaignBook,
+  Campaign, CampaignBook, Announcement,
 } from "@/lib/types";
 
 // Server-side data access for ZaraSuno. Reads run with the anon key under RLS.
@@ -552,5 +552,39 @@ export async function getCampaign(slug: string): Promise<Campaign | null> {
     deadline: c.deadline,
     expired_message: c.expired_message ?? "This offer has ended.",
     books,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// ANNOUNCEMENT BAR — scrolling strip above the header
+// ---------------------------------------------------------------------------
+// Returns the first active announcement that is within its schedule window,
+// or null. Public read (RLS: using (is_active)), so signed-out visitors see it.
+// Fails soft: if the table does not exist yet, the bar simply does not render.
+export async function getAnnouncement(): Promise<Announcement | null> {
+  const db = createClient();
+  const nowIso = new Date().toISOString();
+
+  const { data, error } = await db
+    .from("announcements")
+    .select("id, message, link_url, link_label, bg_color, speed_seconds, is_dismissible, starts_at, ends_at")
+    .eq("is_active", true)
+    .or(`starts_at.is.null,starts_at.lte.${nowIso}`)
+    .or(`ends_at.is.null,ends_at.gte.${nowIso}`)
+    .order("sort_order", { ascending: true })
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error || !data || !data.message) return null;
+
+  return {
+    id: data.id,
+    message: data.message,
+    link_url: data.link_url,
+    link_label: data.link_label,
+    bg_color: data.bg_color ?? "brand",
+    speed_seconds: data.speed_seconds ?? 28,
+    is_dismissible: !!data.is_dismissible,
   };
 }
