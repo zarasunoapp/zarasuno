@@ -29,7 +29,17 @@ export default function OnboardingModal({ categories }: { categories: Category[]
       .then(({ data }) => data && setLangs(data as Lang[]));
   }, [signedIn]);
 
-  if (!ready || !signedIn || onboarded || categories.length === 0) return null;
+  const visible = ready && signedIn && !onboarded && categories.length > 0;
+
+  // Stop the page behind the overlay from scrolling while the modal is open.
+  useEffect(() => {
+    if (!visible) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = prev; };
+  }, [visible]);
+
+  if (!visible) return null;
 
   const toggle = (id: string) =>
     setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
@@ -38,22 +48,31 @@ export default function OnboardingModal({ categories }: { categories: Category[]
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-sm sm:items-center sm:p-4">
-      <div className="w-full max-w-lg animate-fade-up rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl sm:p-8">
+      {/* Height is capped (dvh keeps mobile browser chrome out of the way) and
+          the card is a flex column: the header and the action button stay put
+          while only the options scroll. Without this the button falls off the
+          bottom of the screen once there are many categories, and the page
+          behind cannot scroll because the overlay is fixed. */}
+      <div className="flex max-h-[92dvh] w-full max-w-lg animate-fade-up flex-col rounded-t-3xl bg-white shadow-2xl sm:max-h-[88dvh] sm:rounded-3xl">
         {/* step indicator */}
-        <div className="mb-4 flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5 px-6 pt-6 sm:px-8 sm:pt-8">
           <span className={cn("h-1.5 flex-1 rounded-full", "bg-brand")} />
           <span className={cn("h-1.5 flex-1 rounded-full", step === "languages" ? "bg-brand" : "bg-gray-200")} />
         </div>
 
         {step === "categories" ? (
           <>
+            <div className="shrink-0 px-6 pt-4 sm:px-8">
             <span className="inline-flex items-center gap-2 rounded-full bg-brand-50 px-3 py-1 text-xs font-medium text-brand-700">
               <Sparkles className="h-3.5 w-3.5" /> Personalize your feed
             </span>
             <h2 className="mt-3 font-serif text-2xl font-semibold text-gray-900">What do you love to listen to?</h2>
             <p className="mt-1 text-sm text-gray-500">Pick a few favourites — we&apos;ll build your recommendations around them.</p>
+            </div>
 
-            <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {/* only this scrolls */}
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 py-5 sm:px-8">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               {categories.map((c) => {
                 const active = picked.includes(c.id);
                 return (
@@ -76,17 +95,22 @@ export default function OnboardingModal({ categories }: { categories: Category[]
                 );
               })}
             </div>
+            </div>
 
+            {/* pinned footer — always reachable */}
+            <div className="shrink-0 border-t border-gray-100 bg-white px-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4 sm:rounded-b-3xl sm:px-8 sm:pb-6">
             <button
               disabled={picked.length === 0}
               onClick={() => setStep("languages")}
-              className="mt-7 w-full rounded-full bg-brand py-3.5 text-base font-semibold text-white transition enabled:hover:bg-brand-600 disabled:opacity-40"
+              className="w-full rounded-full bg-brand py-3.5 text-base font-semibold text-white transition enabled:hover:bg-brand-600 disabled:opacity-40"
             >
               {picked.length ? `Continue with ${picked.length} selected` : "Pick at least one"}
             </button>
+            </div>
           </>
         ) : (
           <>
+            <div className="shrink-0 px-6 pt-4 sm:px-8">
             <button onClick={() => setStep("categories")} className="mb-3 flex items-center gap-1 text-sm font-semibold text-brand-700 hover:text-brand-600">
               <ChevronLeft className="h-4 w-4" /> Back
             </button>
@@ -95,8 +119,10 @@ export default function OnboardingModal({ categories }: { categories: Category[]
             </span>
             <h2 className="mt-3 font-serif text-2xl font-semibold text-gray-900">Which languages do you listen in?</h2>
             <p className="mt-1 text-sm text-gray-500">Select one or more — you can change these anytime in your profile.</p>
+            </div>
 
-            <div className="mt-6 flex flex-wrap gap-2.5">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 py-5 sm:px-8">
+            <div className="flex flex-wrap gap-2.5">
               {langs.map((l) => {
                 const active = pickedLangs.includes(l.code);
                 return (
@@ -114,17 +140,20 @@ export default function OnboardingModal({ categories }: { categories: Category[]
                 );
               })}
             </div>
+            </div>
 
+            <div className="shrink-0 border-t border-gray-100 bg-white px-6 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-4 sm:rounded-b-3xl sm:px-8 sm:pb-6">
             <button
               disabled={pickedLangs.length === 0 || saving}
               onClick={async () => {
                 setSaving(true);
                 await completeOnboarding(picked, pickedLangs);
               }}
-              className="mt-8 w-full rounded-full bg-brand py-3.5 text-base font-semibold text-white transition enabled:hover:bg-brand-600 disabled:opacity-40"
+              className="w-full rounded-full bg-brand py-3.5 text-base font-semibold text-white transition enabled:hover:bg-brand-600 disabled:opacity-40"
             >
               {saving ? "Saving…" : pickedLangs.length ? `Finish · ${pickedLangs.length} language${pickedLangs.length > 1 ? "s" : ""}` : "Pick at least one"}
             </button>
+            </div>
           </>
         )}
       </div>
