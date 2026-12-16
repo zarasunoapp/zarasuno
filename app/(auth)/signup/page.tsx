@@ -17,6 +17,8 @@ export default function SignupPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [registered, setRegistered] = useState(false);
+  // true only when auto sign-in failed and we fall back to the login page
+  const [needsLogin, setNeedsLogin] = useState(false);
   const [nextUrl, setNextUrl] = useState<string | null>(null);
 
   // carry ?next= (e.g. from a book's Unlock → /coins?...&book=) through to login
@@ -25,6 +27,17 @@ export default function SignupPage() {
     if (n && n.startsWith("/")) setNextUrl(n);
   }, []);
   const loginHref = `/login?email=${encodeURIComponent(email)}${nextUrl ? `&next=${encodeURIComponent(nextUrl)}` : ""}`;
+
+  // Read ?next= straight off the URL at the moment we navigate. State is set in
+  // an effect, so it can still be null if the form is submitted very early.
+  const destination = () => {
+    const n =
+      nextUrl ??
+      (typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("next")
+        : null);
+    return n && n.startsWith("/") ? n : "/";
+  };
 
   const signup = async () => {
     setError(null);
@@ -39,14 +52,44 @@ export default function SignupPage() {
       const data = await res.json();
       if (!res.ok) {
         setLoading(false);
-        if (data.error === "already_registered") return setError("This email is already registered. Please sign in instead.");
+        if (data.error === "already_registered") {
+          // They already have an account. If the password they typed is the
+          // right one, just sign them in and carry on — no detour to /login.
+          const { error: existingErr } = await supabase.auth.signInWithPassword({
+            email: email.trim(),
+            password,
+          });
+          if (!existingErr) {
+            setRegistered(true);
+            window.location.href = destination();
+            return;
+          }
+          return setError("This email is already registered. Please sign in instead.");
+        }
         if (data.error === "weak_password") return setError("Password must be at least 6 characters.");
         return setError(data.error || "Couldn't create your account. Please try again.");
       }
-      // account created — send them to sign in
-      setLoading(false);
+      // The account is created already-confirmed, so sign in right here instead
+      // of sending them to /login to retype the password they just chose. This
+      // keeps the QR funnel in one hop: campaign page -> signup -> campaign page.
+      const { error: signInError } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+
+      if (signInError) {
+        // Couldn't auto sign in — fall back to the login page, carrying ?next=.
+        setLoading(false);
+        setNeedsLogin(true);
+        setRegistered(true);
+        setTimeout(() => { window.location.href = loginHref; }, 1500);
+        return;
+      }
+
+      // Signed in. Full navigation so the server re-renders with the new
+      // session cookies, straight back to where they came from.
       setRegistered(true);
-      setTimeout(() => { window.location.href = loginHref; }, 1500);
+      window.location.href = destination();
     } catch {
       setLoading(false);
       setError("Network error. Please try again.");
@@ -57,7 +100,13 @@ export default function SignupPage() {
     setError(null);
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
-      options: { redirectTo: `${window.location.origin}/auth/callback` },
+      options: {
+        // carry ?next= through OAuth too, so Google sign-ups also land back
+        // on the page they started from (e.g. a /c/<slug> campaign page)
+        redirectTo: `${window.location.origin}/auth/callback${
+          nextUrl ? `?next=${encodeURIComponent(nextUrl)}` : ""
+        }`,
+      },
     });
     if (error) {
       setError(
@@ -120,9 +169,13 @@ export default function SignupPage() {
             <div className="rounded-3xl bg-white p-8 text-center shadow-card ring-1 ring-black/5">
               <CheckCircle2 className="mx-auto h-14 w-14 text-brand-500" />
               <h2 className="mt-4 font-serif text-2xl font-semibold text-gray-900">Account created! 🎉</h2>
-              <p className="mt-2 text-gray-500">Please sign in to continue. Redirecting…</p>
+              <p className="mt-2 text-gray-500">
+                {needsLogin ? "Please sign in to continue. Redirecting…" : "Taking you back…"}
+              </p>
               <Loader2 className="mx-auto mt-5 h-6 w-6 animate-spin text-brand-500" />
-              <Link href={loginHref} className="mt-5 inline-block rounded-full bg-brand px-7 py-3 font-semibold text-white hover:bg-brand-600">Go to sign in</Link>
+              {needsLogin && (
+                <Link href={loginHref} className="mt-5 inline-block rounded-full bg-brand px-7 py-3 font-semibold text-white hover:bg-brand-600">Go to sign in</Link>
+              )}
             </div>
           ) : (
             <div className="rounded-3xl bg-white p-6 shadow-card ring-1 ring-black/5 sm:p-8">
