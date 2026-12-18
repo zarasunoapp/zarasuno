@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Check, Sparkles, Globe, ChevronLeft } from "lucide-react";
 import type { Category } from "@/lib/types";
 import { useStore } from "@/lib/store";
@@ -10,6 +11,7 @@ import { cn } from "@/lib/utils";
 type Lang = { code: string; name: string };
 
 export default function OnboardingModal({ categories }: { categories: Category[] }) {
+  const router = useRouter();
   const { ready, signedIn, onboarded, completeOnboarding } = useStore();
   const [step, setStep] = useState<"categories" | "languages">("categories");
   const [picked, setPicked] = useState<string[]>([]);
@@ -148,6 +150,11 @@ export default function OnboardingModal({ categories }: { categories: Category[]
               onClick={async () => {
                 setSaving(true);
                 await completeOnboarding(picked, pickedLangs);
+                // The home feed (including "Recommended for you") is built on
+                // the server from user_categories / user_languages. Those rows
+                // were just written, so ask Next to re-run the server component
+                // — otherwise the section only appears after a manual reload.
+                router.refresh();
               }}
               className="w-full rounded-full bg-brand py-3.5 text-base font-semibold text-white transition enabled:hover:bg-brand-600 disabled:opacity-40"
             >
