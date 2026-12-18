@@ -8,6 +8,7 @@ import {
 import { useStore } from "@/lib/store";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
+import { roundPrice } from "@/lib/pricing";
 import type { CoinPackage, PaymentConfig } from "@/lib/types";
 import StripeCardModal from "./StripeCardModal";
 import PageLoader from "./PageLoader";
@@ -120,7 +121,17 @@ function Inner({ packages, configs, country }: { packages: CoinPackage[]; config
 
   // a discount applies only to the exact package it was validated against
   const discountFor = (id: string) => (appliedPromo && appliedPromo.packageId === id ? appliedPromo : null);
-  const priceOf = (p: CoinPackage) => discountFor(p.id)?.finalPrice ?? p.price;
+  // Apply the discount PERCENT to the price the visitor is actually shown.
+  // The RPC's final_price is computed from coin_packages.price, which is the
+  // base PKR figure — using it directly printed a PKR number under a foreign
+  // currency label (e.g. "AUD 126" instead of "AUD 0.66"). The payment routes
+  // already discount the localized price this same way, so this also keeps the
+  // quote and the charge in agreement.
+  const priceOf = (p: CoinPackage) => {
+    const d = discountFor(p.id);
+    if (!d) return p.price;
+    return roundPrice(p.price * (1 - d.discountPercent / 100), p.currency);
+  };
   const activePromoCode = appliedPromo && appliedPromo.packageId === selected ? appliedPromo.code : undefined;
 
   const flash = (m: string) => {
@@ -377,7 +388,7 @@ function Inner({ packages, configs, country }: { packages: CoinPackage[]; config
             <p className="flex items-center gap-2 text-sm font-semibold text-brand-800">
               <Check className="h-4 w-4 text-brand-600" />
               <span className="rounded-md bg-white px-2 py-0.5 font-mono text-brand-700">{appliedPromo.code}</span>
-              {appliedPromo.discountPercent}% off applied — pay {pkg.currency} {appliedPromo.finalPrice.toLocaleString()}
+              {appliedPromo.discountPercent}% off applied — pay {pkg.currency} {priceOf(pkg).toLocaleString()}
             </p>
             <button onClick={() => { setAppliedPromo(null); setPromo(""); }} className="text-sm font-semibold text-gray-500 hover:text-rose-500">Remove</button>
           </div>
@@ -454,8 +465,14 @@ function ManualPaymentModal({ config, pkg, amount, onClose, onDone }: { config: 
       } else if (data.mode === "coins") {
         onDone(`Promo applied · +${data.coins} coins added 🎉`);
       } else if (data.mode === "discount") {
-        setDiscAmount(Number(data.final_price));
-        setDiscPct(Number(data.discount_percent));
+        // Discount the LOCALIZED price, not the RPC's final_price (which is
+        // derived from the base PKR price) — otherwise the manual-payment
+        // screen tells the customer to send a PKR amount labelled in their
+        // own currency.
+        const pct = Number(data.discount_percent);
+        const base = amount ?? pkg.price;
+        setDiscAmount(roundPrice(base * (1 - pct / 100), pkg.currency));
+        setDiscPct(pct);
         setAppliedCode(promoInput.trim().toUpperCase());
         setPromoInput("");
       }
