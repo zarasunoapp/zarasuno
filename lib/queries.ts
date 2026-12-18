@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { convertedPrice } from "@/lib/pricing";
 import type {
@@ -48,11 +49,13 @@ function mapBook(row: any): Book {
 const BOOK_SELECT =
   "*, authors!books_author_id_fkey(name), subcategories(name, category_id, categories(name))";
 
-export async function getAllBooks(): Promise<Book[]> {
+// cache(): the home page needs the catalogue and getHomeSections needs it too.
+// Without this the same query ran twice per render. React dedupes it per request.
+export const getAllBooks = cache(async function getAllBooks(): Promise<Book[]> {
   const db = createClient();
   const { data } = await db.from("books").select(BOOK_SELECT).eq("is_published", true);
   return (data ?? []).map(mapBook);
-}
+});
 
 export interface HeroFeature {
   book_id: string;
@@ -152,23 +155,23 @@ export async function getBooksByAuthor(authorId: string): Promise<Book[]> {
   return (data ?? []).map(mapBook);
 }
 
-export async function getCategories(): Promise<Category[]> {
+export const getCategories = cache(async function getCategories(): Promise<Category[]> {
   const db = createClient();
   const { data } = await db.from("categories").select("*").eq("is_active", true).order("sort_order");
   return (data ?? []).map((c: any) => ({
     id: c.id, name: c.name, slug: c.slug, icon: c.icon_url || "📚",
     sort_order: c.sort_order, is_active: c.is_active,
   }));
-}
+});
 
-export async function getSubcategories(): Promise<Subcategory[]> {
+export const getSubcategories = cache(async function getSubcategories(): Promise<Subcategory[]> {
   const db = createClient();
   const { data } = await db.from("subcategories").select("*").eq("is_active", true).order("sort_order");
   return (data ?? []).map((s: any) => ({
     id: s.id, category_id: s.category_id, name: s.name, slug: s.slug,
     sort_order: s.sort_order, is_active: s.is_active,
   }));
-}
+});
 
 export interface FeaturedBook {
   id: string;
@@ -260,8 +263,41 @@ export async function getHomeSections(
   ]);
 
   const byId = new Map(books.map((b) => [b.id, b]));
-  const subs = await getSubcategories();
   const weekSeed = Math.floor(Date.now() / (7 * 24 * 60 * 60 * 1000)); // changes weekly
+
+  // Fetch the subcategories and EVERY manual/collection carousel's book list up
+  // front, in parallel. These used to run one await at a time inside the loop
+  // below, so each extra carousel added a full round-trip to the page's time to
+  // first byte (with several manual carousels that was seconds, which is why
+  // the feed appeared to fill in late).
+  const list2 = carousels ?? [];
+  const manualIds = list2.filter((c: any) => c.type === "manual").map((c: any) => c.id);
+  const collectionIds = list2
+    .filter((c: any) => c.type === "collection" && c.collection_id)
+    .map((c: any) => c.collection_id);
+
+  const [subs, manualRows, collectionRows] = await Promise.all([
+    getSubcategories(),
+    manualIds.length
+      ? db.from("carousel_books").select("carousel_id, book_id, sort_order").in("carousel_id", manualIds).order("sort_order")
+      : Promise.resolve({ data: [] as any[] }),
+    collectionIds.length
+      ? db.from("collection_books").select("collection_id, book_id, sort_order").in("collection_id", collectionIds).order("sort_order")
+      : Promise.resolve({ data: [] as any[] }),
+  ]);
+
+  const manualByCarousel = new Map<string, string[]>();
+  for (const r of (manualRows as any).data ?? []) {
+    const arr = manualByCarousel.get(r.carousel_id) ?? [];
+    arr.push(r.book_id);
+    manualByCarousel.set(r.carousel_id, arr);
+  }
+  const booksByCollection = new Map<string, string[]>();
+  for (const r of (collectionRows as any).data ?? []) {
+    const arr = booksByCollection.get(r.collection_id) ?? [];
+    arr.push(r.book_id);
+    booksByCollection.set(r.collection_id, arr);
+  }
 
   const sections: HomeSection[] = [];
   for (const c of carousels ?? []) {
@@ -305,22 +341,16 @@ export async function getHomeSections(
         break;
       case "collection": {
         if (c.collection_id) {
-          const { data: cb } = await db
-            .from("collection_books")
-            .select("book_id, sort_order")
-            .eq("collection_id", c.collection_id)
-            .order("sort_order");
-          list = (cb ?? []).map((r: any) => byId.get(r.book_id)).filter(Boolean) as Book[];
+          list = (booksByCollection.get(c.collection_id) ?? [])
+            .map((id) => byId.get(id))
+            .filter(Boolean) as Book[];
         }
         break;
       }
       case "manual": {
-        const { data: cb } = await db
-          .from("carousel_books")
-          .select("book_id, sort_order")
-          .eq("carousel_id", c.id)
-          .order("sort_order");
-        list = (cb ?? []).map((r: any) => byId.get(r.book_id)).filter(Boolean) as Book[];
+        list = (manualByCarousel.get(c.id) ?? [])
+          .map((id) => byId.get(id))
+          .filter(Boolean) as Book[];
         break;
       }
       default:

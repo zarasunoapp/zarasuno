@@ -162,7 +162,6 @@ export default function SignupPage() {
           <div className="mb-8 text-center">
             <div className="mb-5 flex justify-center lg:hidden"><Logo /></div>
             <h1 className="display text-3xl text-brand-700 sm:text-4xl">Create your account</h1>
-            <p className="mt-2 text-gray-500">Get 50 free coins to start listening.</p>
           </div>
 
           {registered ? (
